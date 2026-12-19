@@ -282,6 +282,37 @@ test('reuses sampled lines without double-materializing line 0 and caps oversize
   assert.ok(elapsedMs < 5000, `expected fast bounded parse, took ${elapsedMs}ms`);
 });
 
+test('delimiter detection keeps logical rows intact across the 24-line sample boundary', () => {
+  for (const delimiter of [';', '\t']) {
+    for (const eol of ['\n', '\r\n']) {
+      for (const lines of [23, 24]) {
+        const note = Array(lines).fill('line').join(eol);
+        const csv = [
+          ['id', 'note', 'score'],
+          ['1', `"${note}"`, '98'],
+          ['2', 'ok', '95'],
+        ]
+          .map((row) => row.join(delimiter))
+          .join(eol);
+        assert.equal(detectCsvDelimiter(createStringLineSource(csv)), delimiter);
+        const parsed = parseCsvText(csv);
+        assert.deepEqual(parsed, parseCsvText(csv, { delimiter }));
+        assert.deepEqual(parsed.rows, [
+          ['1', note.replaceAll(eol, '\n'), '98'],
+          ['2', 'ok', '95'],
+        ]);
+      }
+    }
+  }
+});
+
+test('a complete last record on line 24 still counts without a final newline', () => {
+  const note = Array(23).fill('line').join('\n');
+  const parsed = parseCsvText(`Item; Note\n"${note}"`);
+  assert.deepEqual(parsed.headers, ['Item; Note']);
+  assert.deepEqual(parsed.rows, [[note]]);
+});
+
 test('drops partial tail record when delimiter sampling hits 32 KiB byte cap', () => {
   const cols = Array.from({ length: 20 }, (_, i) => `col${i + 1}`);
   const header = cols.join(';');

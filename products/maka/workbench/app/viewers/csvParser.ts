@@ -116,7 +116,9 @@ function truncateFieldText(value: string, maxFieldChars: number): string {
   return `${value.slice(0, cut)}…`;
 }
 
-function readSampleChunks(source: CsvLineSource): string[] {
+type CsvSample = { chunks: string[]; hasMoreLines: boolean };
+
+function readSample(source: CsvLineSource): CsvSample {
   const totalLines = Math.max(0, source.length);
   const sampleChunks: string[] = [];
   let sampleBytes = 0;
@@ -128,10 +130,10 @@ function readSampleChunks(source: CsvLineSource): string[] {
     sampleBytes += chunk.length;
     if (sampleBytes >= DETECT_MAX_BYTES) break;
   }
-  return sampleChunks;
+  return { chunks: sampleChunks, hasMoreLines: sampleChunks.length < totalLines };
 }
 
-function countSampleRecords(sampleChunks: readonly string[], delimiter: CsvDelimiter): number[] {
+function countSampleRecords(sample: CsvSample, delimiter: CsvDelimiter): number[] {
   const delimiterCode = delimiter.charCodeAt(0);
   const counts: number[] = [];
   let state: ParserState = 'field_start';
@@ -139,7 +141,7 @@ function countSampleRecords(sampleChunks: readonly string[], delimiter: CsvDelim
   let fieldCount = 0;
   let recordHasContent = false;
   let bytes = 0;
-  let byteLimitHit = false;
+  let sampleTruncated = sample.hasMoreLines;
 
   const finishRecord = () => {
     if (fieldCount === 0 && !recordHasContent) return;
@@ -148,13 +150,12 @@ function countSampleRecords(sampleChunks: readonly string[], delimiter: CsvDelim
     recordHasContent = false;
   };
 
-  outer: for (let c = 0; c < sampleChunks.length; c++) {
-    const chunk = sampleChunks[c];
+  outer: for (const chunk of sample.chunks) {
     for (let i = 0; i < chunk.length; i++) {
       const code = chunk.charCodeAt(i);
       bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code >= 0xd800 && code <= 0xdfff ? 2 : 3;
       if (bytes > DETECT_MAX_BYTES) {
-        byteLimitHit = true;
+        sampleTruncated = true;
         break outer;
       }
 
@@ -217,9 +218,7 @@ function countSampleRecords(sampleChunks: readonly string[], delimiter: CsvDelim
     }
   }
 
-  // Drop an incomplete tail record cut off by DETECT_MAX_BYTES unless no record finished yet,
-  // otherwise a wide first data row would poison multi-row consistency scoring.
-  if (counts.length < DETECT_MAX_RECORDS && (!byteLimitHit || counts.length === 0)) {
+  if (counts.length < DETECT_MAX_RECORDS && (!sampleTruncated || counts.length === 0)) {
     if (state === 'unquoted' || state === 'quoted' || state === 'after_quote') {
       fieldCount += 1;
       finishRecord();
@@ -232,15 +231,15 @@ function countSampleRecords(sampleChunks: readonly string[], delimiter: CsvDelim
   return counts;
 }
 
-function detectDelimiterFromChunks(sampleChunks: readonly string[]): CsvDelimiter {
-  if (sampleChunks.length === 0) return ',';
+function detectSampleDelimiter(sample: CsvSample): CsvDelimiter {
+  if (sample.chunks.length === 0) return ',';
 
   let bestDelimiter: CsvDelimiter = ',';
   let bestRatio = -1;
   let bestFirstCount = 0;
 
   for (const candidate of CANDIDATE_DELIMITERS) {
-    const counts = countSampleRecords(sampleChunks, candidate);
+    const counts = countSampleRecords(sample, candidate);
     if (counts.length === 0) continue;
     const first = counts[0];
     if (first < 2) continue;
@@ -269,7 +268,7 @@ function detectDelimiterFromChunks(sampleChunks: readonly string[]): CsvDelimite
 export function detectCsvDelimiter(source: CsvLineSource, fileName?: string): CsvDelimiter {
   if (isTsvFileName(fileName)) return '\t';
   if (Math.max(0, source.length) === 0) return ',';
-  return detectDelimiterFromChunks(readSampleChunks(source));
+  return detectSampleDelimiter(readSample(source));
 }
 
 export function createStringLineSource(text: string): CsvLineSource {
@@ -316,8 +315,9 @@ export function parseCsvLines(source: CsvLineSource, options?: ParseCsvOptions):
   } else if (totalLines === 0) {
     delimiter = ',';
   } else {
-    cachedChunks = readSampleChunks(source);
-    delimiter = detectDelimiterFromChunks(cachedChunks);
+    const sample = readSample(source);
+    cachedChunks = sample.chunks;
+    delimiter = detectSampleDelimiter(sample);
   }
 
   if (totalLines === 0) {

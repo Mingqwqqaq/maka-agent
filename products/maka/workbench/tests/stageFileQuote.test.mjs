@@ -309,6 +309,15 @@ const csvSelection = (start, end, order) =>
     order,
   );
 
+test('CSV quotes keep the cell address and heading after a long multiline field', () => {
+  const note = Array(24).fill('line').join('\n');
+  const data = parseCsvText(`id;note;score\n1;"${note}";98\n2;ok;95\n`);
+  const range = csvSelection(cell(1, 2), cell(1, 2), [0, 1, 2]);
+  const result = buildTableQuote(range, data, 'scores.csv', 'Preview', 'Shortened');
+  assert.equal(result.kind, 'ready');
+  assert.equal(result.quote.text, 'scores.csv · C2 · ["score"] · Preview\n2 ["98"]');
+});
+
 test('CSV and TSV quotes keep empty and whitespace headings when row 1 is implicit', () => {
   for (const delimiter of [',', '\t']) {
     const data = parseCsvText('A,,Column 2,  \nx,y,z,w'.replaceAll(',', delimiter), { delimiter });
