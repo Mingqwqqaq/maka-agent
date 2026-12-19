@@ -37,13 +37,10 @@ export function pathLabel(path: string, os: string) {
   const windows = os === 'windows';
   const slash = Math.max(path.lastIndexOf('/'), windows ? path.lastIndexOf('\\') : -1);
   const parent = slash < 0 ? '' : path.slice(0, slash);
+  const atRoot = windows ? /^[A-Za-z]:$/.test(parent) : slash === 0;
   return {
     title: path.slice(slash + 1),
-    detail: windows
-      ? /^[A-Za-z]:$/.test(parent)
-        ? path.slice(0, slash + 1)
-        : parent
-      : parent.replace(/^\/Users\/[^/]+/, '~'),
+    detail: atRoot ? path.slice(0, slash + 1) : parent,
   };
 }
 
