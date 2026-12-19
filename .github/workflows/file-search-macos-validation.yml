@@ -1,0 +1,79 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: macOS File Search validation
+on:
+  push:
+    branches: [validation/file-search-macos-30cd5ae0ce]
+
+permissions:
+  contents: read
+
+jobs:
+  file-search:
+    runs-on: macos-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: "0"
+      CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out the fix without the validation workflow
+        run: |
+          git switch --detach HEAD^
+          git log -1 --format='%H %s'
+          sw_vers
+          uname -m
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: Test file labels and confirmation text
+        run: |
+          node --version
+          node --test plugins/application/file-search/*.test.mjs plugins/application/applications/*.test.mjs
+          node --input-type=module <<'JS'
+          import { homedir } from 'node:os';
+          import { join, dirname, basename } from 'node:path';
+          import assert from 'node:assert/strict';
+          import { fileTrashDescriptor, pathLabel } from './plugins/application/file-search/paths.ts';
+          const tr = (key, params = {}) => key.replace(/\{(\w+)\}/g, (_, name) => params[name]);
+          for (const root of [homedir(), '/Users/Shared', '/Users/其他用户', '/Volumes/External Drive']) {
+            for (const filename of ['q1.csv', '报表 📊 (Q1).csv']) {
+              const path = join(root, 'Documents', filename);
+              const label = pathLabel(path, 'macos');
+              assert.deepEqual(label, {title: basename(path), detail: dirname(path)});
+              const {confirm} = fileTrashDescriptor(path, 'macos', tr);
+              assert.equal(confirm, 'Move ' + filename + ' (' + dirname(path) + ') to the Trash?');
+              console.log(confirm);
+            }
+          }
+          JS
+      - uses: ./.github/actions/ci-setup
+        with:
+          role: native-macos
+          javascript: "true"
+      - name: Run scoped search and native Trash tests
+        run: |
+          cargo nextest run --locked -p maka-workbench --lib --no-fail-fast --no-tests=fail \
+            -E 'test(~bindings::file_search::tests::) | test(~bindings::quick_tools::trash::tests::)'
